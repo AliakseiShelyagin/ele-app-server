@@ -1,0 +1,12 @@
+# secrets (see ../env.example)
+.env
+.env.*
+
+# local runtime data: database, uploaded files, images, logs
+data/
+config.json.tmp
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

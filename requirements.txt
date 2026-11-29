@@ -1,0 +1,14 @@
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+anyio==4.16.0
+python-multipart==0.0.34
+httpx==0.29.0
+openpyxl==3.1.5
+xlrd==2.0.2
+lxml==6.2.0
+pdfplumber==0.11.11
+pillow==13.0.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+zxing-cpp==3.2.0.post1
+pytest==9.2.0

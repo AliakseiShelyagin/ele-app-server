@@ -1,0 +1,14 @@
+[Unit]
+Description=ele-toolkit public endpoint (tailscale funnel / serve / direct, see config.json exposure.mode)
+After=ele-server.service tailscaled.service
+BindsTo=ele-server.service
+PartOf=ele-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/opt/ele-app/server/deploy/exposure.sh apply
+ExecStop=/opt/ele-app/server/deploy/exposure.sh off
+
+[Install]
+WantedBy=ele-server.service

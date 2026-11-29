@@ -1,0 +1,205 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8420,
+    "max_clients": 20,
+    "workers_threads": 24,
+    "max_upload_mb": 50,
+    "cors_origins": [
+      "*"
+    ]
+  },
+  "exposure": {
+    "mode": "funnel",
+    "public_base_url": "",
+    "_comment": "mode: 'funnel' (tailscale funnel, public HTTPS) | 'serve' (tailnet-only HTTPS) | 'direct' (plain host:port / reverse proxy on a default DNS name). Switch with deploy/exposure.sh."
+  },
+  "paths": {
+    "data_dir": "data",
+    "database": "data/ele.sqlite3",
+    "files_dir": "data/files",
+    "images_dir": "data/images",
+    "logs_dir": "data/logs",
+    "env_file": "../.env"
+  },
+  "auth": {
+    "client_id_max_len": 64,
+    "challenge_ttl_s": 60,
+    "session_ttl_s": 86400,
+    "superuser_ttl_s": 3600,
+    "superuser_idle_timeout_s": 120,
+    "max_failed_superuser_attempts": 5,
+    "superuser_lockout_s": 300
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "server.log",
+    "max_bytes": 2000000,
+    "backups": 5,
+    "admin_tail_lines": 500
+  },
+  "tools": {
+    "enabled": [
+      "bom_storage",
+      "purchase_lists",
+      "component_scanner",
+      "component_index"
+    ]
+  },
+  "documents": {
+    "default_bom_version": "v1.0",
+    "bom_extensions": [
+      ".xls",
+      ".xlsx",
+      ".csv",
+      ".txt",
+      ".xml"
+    ],
+    "purchase_extensions": [
+      ".pdf"
+    ],
+    "header_scan_rows": 40,
+    "min_header_matches": 2
+  },
+  "purchase_parser": {
+    "known_suppliers": [
+      "Mouser Electronics",
+      "Digi-Key",
+      "DigiKey",
+      "TME",
+      "Transfer Multisort Elektronik",
+      "Farnell",
+      "RS Components",
+      "LCSC",
+      "BTC Korporacja",
+      "Botland",
+      "Kamami",
+      "Elfa Distrelec"
+    ],
+    "default_currency": "PLN"
+  },
+  "indexer": {
+    "enabled": true,
+    "poll_interval_s": 2.0,
+    "request_timeout_s": 15,
+    "delay_between_requests_s": 0.5,
+    "reindex_failed_after_h": 72,
+    "image_max_px": 200,
+    "sources_comment": "Distributor APIs are not used for now (plan 7). Set enabled=true and add keys in .env to use them.",
+    "sources": {
+      "mouser": {
+        "enabled": false,
+        "url": "https://api.mouser.com/api/v1/search/partnumber"
+      },
+      "digikey": {
+        "enabled": false,
+        "token_url": "https://api.digikey.com/v1/oauth2/token",
+        "search_url": "https://api.digikey.com/products/v4/search/keyword",
+        "locale_site": "PL",
+        "locale_language": "en",
+        "locale_currency": "PLN"
+      }
+    },
+    "user_agent": "ele-toolkit-indexer/0.1",
+    "type_icons": {
+      "resistor": "resistor",
+      "jumper": "resistor",
+      "capacitor": "capacitor",
+      "inductor": "inductor",
+      "ferrite_bead": "ferrite",
+      "diode": "diode",
+      "tvs": "diode",
+      "led": "led",
+      "transistor": "transistor",
+      "mosfet": "transistor",
+      "crystal": "crystal",
+      "oscillator": "crystal",
+      "connector": "connector",
+      "switch": "switch",
+      "fuse": "fuse",
+      "rf": "antenna",
+      "sensor": "sensor",
+      "ic": "ic"
+    },
+    "default_icon": "unknown"
+  },
+  "components": {
+    "parametric_result_limit": 200
+  },
+  "agents": {
+    "enabled": true,
+    "base_url": "https://openrouter.ai/api/v1/chat/completions",
+    "timeout_s": 90,
+    "max_retries": 2,
+    "temperature": 0,
+    "app_title": "ele-toolkit",
+    "profiles": {
+      "component_classifier": {
+        "model": "google/gemini-2.5-flash-lite",
+        "max_tokens": 600
+      },
+      "component_summarizer": {
+        "model": "google/gemini-2.5-flash-lite",
+        "max_tokens": 4000
+      },
+      "part_detector": {
+        "model": "google/gemini-2.5-flash-lite",
+        "max_tokens": 700,
+        "timeout_s": 12,
+        "max_retries": 0
+      }
+    },
+    "input_limits": {
+      "names": 10,
+      "descriptions": 12,
+      "footprints": 6,
+      "attributes": 80
+    },
+    "prompts": {
+      "_comment": "string.Template syntax: $types / $keys are filled in by the indexer.",
+      "component_classifier": "You classify electronic components for a workshop parts database.\nReturn JSON {\"types\": [...]} with 1-3 values chosen ONLY from this list:\n$types\nOrder from most to least specific. Use the collected data (names, descriptions, footprints, designators) and what the manufacturer part number tells you. If the part cannot be identified, return {\"types\": []}.",
+      "component_summarizer": "You turn collected data about one electronic component into a database record.\nRules:\n- Use the collected data first.\n- You may decode the manufacturer's part-number scheme (e.g. Murata GRM, Yageo RC/CC, KEMET, TDK C/CGA, Panasonic ERJ/EEE, AVX) and use well-known facts about this exact part number.\n- Do not invent values you are not confident about: write \"Unknown\" instead. A wrong value is worse than Unknown.\n- Values in compact engineering form: \"10kΩ\", \"100nF\", \"3.3V\", \"±1%\", \"0603\", \"SOT-23-5\".\nReturn JSON:\n{\"manufacturer\": str, \"summary\": str (max 40 chars, e.g. \"R, 10kΩ, 1%, 0603\" or \"IC, CAN transceiver\"),\n \"description\": str (one or two sentences),\n \"params\": {<parameter>: <value or nested object>, ...}}\n\"params\" MUST contain these keys: $keys.\nAdd every other relevant parameter you can determine reliably, e.g. supply/input/output voltage, current, interface, I2C address, channels, resolution, frequency, power, temperature range, package details. Group related values in nested objects where it helps (e.g. \"supply\": {\"min\": \"1.8V\", \"max\": \"3.6V\"}).",
+      "part_detector": "You look at strings read from barcodes on electronic component packaging (reels, bags, labels).\nFor each string decide whether it is a component's part number (manufacturer part number, or a distributor part number that contains one).\nLot codes, date codes, quantities, order/PO numbers, serial numbers, URLs and plain numbers are NOT part numbers.\nReturn JSON {\"items\": [{\"string\": <the input string>, \"is_part_number\": bool, \"part_number\": <manufacturer part number without distributor prefixes/suffixes such as \"595-\" or \"-ND\", or \"\">, \"manufacturer\": <manufacturer if you are confident, else \"\">, \"type\": <one of: $types or \"\">}]}.\nAnswer for every input string, in the input order. Be fast and conservative: when unsure, is_part_number=false."
+    }
+  },
+  "scanner": {
+    "max_side_px": 1280,
+    "crop_portrait_ratio": 0.75,
+    "contrast_alpha": 1.8,
+    "contrast_beta": -50,
+    "blur_kernel_frac": 0.008,
+    "min_contour_area_frac": 0.0016,
+    "crop_pad_frac": 0.003,
+    "min_aspect": 2.0,
+    "crop_upscale": 2,
+    "filter_min_number": 1000000,
+    "filter_min_length": 5,
+    "search_result_limit": 10,
+    "live_lookup": {
+      "_comment": "Scanner: strings not found in the index are checked right away (fast heuristic + part_detector agent); details fill in in the background.",
+      "use_agent": true,
+      "max_strings": 12,
+      "max_candidates": 5,
+      "min_length": 4,
+      "max_length": 40,
+      "workers": 3,
+      "preview_ttl_s": 3600
+    }
+  },
+  "search": {
+    "score_exact": 100,
+    "score_normalized_exact": 95,
+    "score_prefix_stripped_exact": 90,
+    "score_scanned_in_name": 70,
+    "score_name_in_scanned": 60,
+    "score_edit_distance": [
+      50,
+      40,
+      30
+    ],
+    "score_common_prefix_min_len": 6,
+    "score_common_prefix": 20,
+    "min_substring_len": 4,
+    "multi_hit_bonus": 3
+  }
+}

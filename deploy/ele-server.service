@@ -1,0 +1,21 @@
+[Unit]
+Description=ele-toolkit server
+After=network-online.target tailscaled.service
+Wants=network-online.target ele-exposure.service
+
+[Service]
+Type=simple
+User=ele
+Group=ele
+WorkingDirectory=/opt/ele-app/server
+ExecStart=/opt/ele-app/server/.venv/bin/python -m app
+Restart=always
+RestartSec=3
+# secrets come from /opt/ele-app/.env (read by the app itself); nothing secret here
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+ReadWritePaths=/opt/ele-app/server
+
+[Install]
+WantedBy=multi-user.target
