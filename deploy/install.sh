@@ -1,43 +1,52 @@
 #!/usr/bin/env bash
 # Install the server on a Linux host (Debian/Ubuntu/Raspberry Pi OS) as systemd services.
-#   sudo ./server/deploy/install.sh            # from a checkout of the repository
-# Result: /opt/ele-app with a venv, services ele-server + ele-exposure enabled and started.
-# Prerequisites: python3 (>= 3.10) with venv, tailscale logged in (for funnel/serve modes),
-# and /opt/ele-app/server/.env with the secrets (see server/env.example).
+#   sudo ./deploy/install.sh        # from a checkout of the server (any folder name: server/, ele-app-server/, ...)
+#   sudo ELE_DEST=/srv/ele ./deploy/install.sh    # another install folder (default /opt/ele-app/server)
+# Everything is relative to the server folder (the parent of deploy/): it is copied to $ELE_DEST,
+# which gets a venv; the services ele-server + ele-exposure are enabled and started.
+# Prerequisites: python3 (>= 3.10) with venv, rsync, tailscale logged in (for funnel/serve modes),
+# and <install folder>/.env with the secrets (made from env.example on the first install).
 set -euo pipefail
-SRC="$(cd "$(dirname "$0")/../.." && pwd)"
-DEST=/opt/ele-app
+SRC="$(cd "$(dirname "$0")/.." && pwd)"      # the server folder, whatever it is called
+DEST="${ELE_DEST:-/opt/ele-app/server}"
+DEST="${DEST%/}"
+UNIT_DIR="${ELE_SYSTEMD_DIR:-/etc/systemd/system}"
 
 id ele >/dev/null 2>&1 || useradd --system --home "$DEST" --shell /usr/sbin/nologin ele
 mkdir -p "$DEST"
 if [ "$SRC" != "$DEST" ]; then
-  rsync -a --delete --exclude '/server/.venv' --exclude '/server/data' --exclude '/.env' --exclude '/server/.env' --exclude '/app/build' --exclude '/.git' \
-        --exclude '/server/config.json' "$SRC/" "$DEST/"
-  if [ -f "$DEST/server/config.json" ]; then
+  # data/, .venv, .env and config.json of the installation are kept
+  rsync -a --delete --exclude '/.venv' --exclude '/data' --exclude '/.env' --exclude '/.git' \
+        --exclude '/config.json' --exclude '__pycache__' --exclude '/.pytest_cache' "$SRC/" "$DEST/"
+  if [ -f "$DEST/config.json" ]; then
     # keep local values, add keys that are new in this version
-    python3 "$SRC/server/deploy/merge_config.py" "$SRC/server/config.json" "$DEST/server/config.json"
+    python3 "$SRC/deploy/merge_config.py" "$SRC/config.json" "$DEST/config.json"
   else
-    cp "$SRC/server/config.json" "$DEST/server/config.json"
+    cp "$SRC/config.json" "$DEST/config.json"
   fi
 fi
-python3 -m venv "$DEST/server/.venv"
-"$DEST/server/.venv/bin/pip" install --upgrade pip -q
-"$DEST/server/.venv/bin/pip" install -r "$DEST/server/requirements.txt" -q
-ENV_FILE="$DEST/server/.env"
-if [ ! -f "$ENV_FILE" ] && [ -f "$DEST/.env" ]; then
-  # older installations kept the secrets in the repository root
-  mv "$DEST/.env" "$ENV_FILE"; echo ">> moved $DEST/.env to $ENV_FILE"
+python3 -m venv "$DEST/.venv"
+"$DEST/.venv/bin/pip" install --upgrade pip -q
+"$DEST/.venv/bin/pip" install -r "$DEST/requirements.txt" -q
+
+ENV_FILE="$DEST/.env"
+LEGACY_ENV=/opt/ele-app/.env   # older installations kept the secrets in the workspace root
+if [ ! -f "$ENV_FILE" ] && [ "$DEST" = /opt/ele-app/server ] && [ -f "$LEGACY_ENV" ]; then
+  mv "$LEGACY_ENV" "$ENV_FILE"; echo ">> moved $LEGACY_ENV to $ENV_FILE"
 fi
-[ -f "$ENV_FILE" ] || { cp "$DEST/server/env.example" "$ENV_FILE"; echo ">> fill in $ENV_FILE"; }
+[ -f "$ENV_FILE" ] || { cp "$DEST/env.example" "$ENV_FILE"; echo ">> fill in $ENV_FILE"; }
 chmod 600 "$ENV_FILE"
 # older configs pointed at the root .env
-sed -i 's#"env_file": "../.env"#"env_file": ".env"#' "$DEST/server/config.json"
-chmod +x "$DEST/server/deploy/"*.sh
+sed -i 's#"env_file": "../.env"#"env_file": ".env"#' "$DEST/config.json"
+chmod +x "$DEST/deploy/"*.sh
 chown -R ele:ele "$DEST"
 
-install -m 644 "$DEST/server/deploy/ele-server.service" /etc/systemd/system/ele-server.service
-install -m 644 "$DEST/server/deploy/ele-exposure.service" /etc/systemd/system/ele-exposure.service
+# the unit files are templates: @SERVER_DIR@ becomes the install folder
+for unit in ele-server ele-exposure; do
+  sed "s#@SERVER_DIR@#$DEST#g" "$DEST/deploy/$unit.service" > "$UNIT_DIR/$unit.service"
+  chmod 644 "$UNIT_DIR/$unit.service"
+done
 systemctl daemon-reload
 systemctl enable --now ele-server.service ele-exposure.service
 systemctl --no-pager status ele-server.service | head -5
-echo "done. switch exposure with: sudo $DEST/server/deploy/exposure.sh funnel|serve|direct"
+echo "done. switch exposure with: sudo $DEST/deploy/exposure.sh funnel|serve|direct"
