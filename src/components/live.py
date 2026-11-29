@@ -25,7 +25,7 @@ from .. import agents, db
 from ..settings import settings
 from ..text_utils import clean, norm_part
 from . import extract
-from .indexer import (_prompt, add_alias, analyse, fetch_image, find_component, get_or_create_component, icon_for,
+from .indexer import (_prompt, add_alias, analyse, find_component, get_or_create_component, icon_for,
                       store_analysis)
 
 log = logging.getLogger("live_lookup")
@@ -173,7 +173,7 @@ def _run_preview(pid: str) -> None:
         ev = extract.Evidence(names=[item["part_number"]])
         if item["manufacturer"] not in ("", extract.UNKNOWN):
             ev.manufacturer = item["manufacturer"]
-        a = analyse(item["part_number"], ev, find_image=False)  # photo search only once it is added
+        a = analyse(item["part_number"], ev)
         previews.update(pid, _analysis=a, **{k: a[k] for k in (
             "manufacturer", "part_types", "summary", "description", "params", "datasheet_url", "icon", "status")},
             sources=a["sources"])
@@ -194,7 +194,7 @@ def lookup(strings: list[str]) -> list[dict]:
             "part_number": c["part_number"], "query": c["query"],
             "manufacturer": c["manufacturer"] or extract.UNKNOWN, "part_types": types,
             "summary": "", "description": "", "params": {}, "datasheet_url": "", "icon": icon_for(types),
-            "status": "pending", "sources": [], "aliases": [], "has_image": False, "error": "",
+            "status": "pending", "sources": [], "aliases": [], "error": "",
             "usage": {"projects": [], "pcbs": [], "purchases": []}, "_created": time.time(),
         }
         out.append(public(item))  # snapshot before the background thread starts changing it
@@ -221,7 +221,6 @@ def add_to_index(pid: str) -> int:
     a = item.get("_analysis")
     if created and a:
         store_analysis(cid, a, ["scanner"])
-        previews.pool().submit(fetch_image, cid)  # photo search in the background
     elif created:
         jobs.enqueue("index_component", {"component_id": cid})
     previews.update(pid, id=cid, in_index=True)

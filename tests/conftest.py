@@ -15,7 +15,7 @@ _tmp = Path(tempfile.mkdtemp(prefix="ele-test-"))
 _cfg = json.loads((SERVER_DIR / "config.json").read_text(encoding="utf-8"))
 _cfg["paths"].update({
     "data_dir": str(_tmp), "database": str(_tmp / "test.sqlite3"), "files_dir": str(_tmp / "files"),
-    "images_dir": str(_tmp / "images"), "logs_dir": str(_tmp / "logs"), "env_file": "",
+    "logs_dir": str(_tmp / "logs"), "env_file": "",
 })
 _cfg["indexer"]["enabled"] = False            # jobs are drained synchronously in tests
 _cfg["indexer"]["delay_between_requests_s"] = 0

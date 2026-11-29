@@ -4,7 +4,6 @@ from __future__ import annotations
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import db, jobs
@@ -24,7 +23,6 @@ def card(r: sqlite3.Row) -> dict:
     return {
         "id": r["id"], "part_number": r["part_number"], "manufacturer": r["manufacturer"],
         "part_types": types, "summary": r["summary"], "status": r["status"],
-        "has_image": bool(r["image_file"]),
         "icon": r["icon"] or icon_for(types),
     }
 
@@ -195,15 +193,6 @@ def set_tags(component_id: int, body: ComponentTagsIn, _: Session = Depends(requ
                             [(component_id, i) for i in ids])
         c = full(con, component_id)
     return c
-
-
-@router.get("/{component_id}/image")
-def image(component_id: int, _: Session = Depends(require_session)) -> FileResponse:
-    with db.connection() as con:
-        r = con.execute("SELECT image_file FROM components WHERE id=?", (component_id,)).fetchone()
-    if not r or not r["image_file"]:
-        raise HTTPException(404, "no image")
-    return FileResponse(settings.path("images_dir") / r["image_file"], media_type="image/png")
 
 
 @router.post("/{component_id}/reindex")

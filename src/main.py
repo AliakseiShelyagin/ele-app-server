@@ -13,17 +13,21 @@ from .logging_setup import setup_logging
 from .settings import settings
 
 log = logging.getLogger("main")
+PLACEHOLDER_CLIENT_KEY = "12345"  # the public default_client_key of app/assets/config.json
 VERSION = "0.1.0"
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     setup_logging()
-    for key in ("data_dir", "files_dir", "images_dir", "logs_dir"):
+    for key in ("data_dir", "files_dir", "logs_dir"):
         settings.path(key).mkdir(parents=True, exist_ok=True)
     db.init_db()
-    if not settings.secret("ELE_CLIENT_KEY"):
+    key = settings.secret("ELE_CLIENT_KEY")  # only from .env / environment, never config.json
+    if not key:
         log.warning("ELE_CLIENT_KEY is not set (server/.env) - clients cannot connect")
+    elif key == PLACEHOLDER_CLIENT_KEY:
+        log.warning("ELE_CLIENT_KEY is the public placeholder of the app config - set a real key in server/.env")
     if not auth.superuser_hash():
         log.warning("ELE_SUPERUSER_PASSWORD_HASH is not set (server/.env) - super user mode is disabled")
     if settings.get("indexer.enabled", True):

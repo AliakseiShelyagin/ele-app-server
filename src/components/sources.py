@@ -32,7 +32,6 @@ class SourceResult:
     categories: list[str] = field(default_factory=list)
     attributes: dict[str, str] = field(default_factory=dict)
     datasheet_url: str = ""
-    image_url: str = ""
     supplier_part: str = ""
     product_url: str = ""
 
@@ -68,7 +67,7 @@ class MouserSource:
             return SourceResult(
                 source=self.name, mpn=p.get("ManufacturerPartNumber", mpn), manufacturer=clean(p.get("Manufacturer")),
                 description=clean(p.get("Description")), categories=[clean(p.get("Category"))] if p.get("Category") else [],
-                attributes=attrs, datasheet_url=clean(p.get("DataSheetUrl")), image_url=clean(p.get("ImagePath")),
+                attributes=attrs, datasheet_url=clean(p.get("DataSheetUrl")),
                 supplier_part=clean(p.get("MouserPartNumber")), product_url=clean(p.get("ProductDetailUrl")))
         return None
 
@@ -129,7 +128,6 @@ class DigiKeySource:
                 manufacturer=clean((p.get("Manufacturer") or {}).get("Name")),
                 description=clean(desc.get("DetailedDescription") or desc.get("ProductDescription")),
                 categories=cats, attributes=attrs, datasheet_url=clean(p.get("DatasheetUrl")),
-                image_url=clean(p.get("PhotoUrl")),
                 supplier_part=clean(variations[0].get("DigiKeyProductNumber")) if variations else "",
                 product_url=clean(p.get("ProductUrl")))
         return None
@@ -153,18 +151,3 @@ def lookup_all(mpn: str) -> tuple[list[SourceResult], list[str]]:
             log.warning("source %s failed for %s: %s", src.name, mpn, exc)
         time.sleep(settings.get("indexer.delay_between_requests_s", 0.5))
     return results, errors
-
-
-def download_image(url: str) -> bytes | None:
-    if not url.startswith(("http://", "https://")):
-        return None
-    try:
-        with _client() as c:
-            r = c.get(url)
-            r.raise_for_status()
-            if not r.headers.get("content-type", "").startswith("image/") or len(r.content) > 5_000_000:
-                return None
-            return r.content
-    except httpx.HTTPError as exc:
-        log.info("image download failed %s: %s", url, exc)
-        return None

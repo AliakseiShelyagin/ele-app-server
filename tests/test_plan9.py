@@ -1,10 +1,7 @@
-"""Plan 9: component tags, photo search during indexing, barcode positions."""
-import io
-
+"""Plan 9: component tags, barcode positions; plan 12: no photo download."""
 import cv2
 import numpy as np
 import zxingcpp
-from PIL import Image
 
 from src import agents, jobs
 from src.components import indexer
@@ -29,32 +26,21 @@ def test_component_tags(client, auth_headers):
     assert pcb[0]["usage"] == 1
 
 
-def _png(w, h):
-    buf = io.BytesIO()
-    Image.new("RGB", (w, h), (200, 30, 30)).save(buf, "PNG")
-    return buf.getvalue()
-
-
-def test_photo_search_during_indexing(client, auth_headers, monkeypatch):
-    calls = []
-
+def test_no_photo_download(client, auth_headers, monkeypatch):
+    """Plan 12: indexing never searches for or downloads component photos."""
     def fake_json(self, system, user):
-        if self.profile_name == "image_finder":
-            calls.append(user)
-            return {"image_urls": ["https://img.example/tiny.png", "https://img.example/good.png", "ftp://x"]}
-        raise agents.AgentError("only the image search is faked here")
+        assert self.profile_name != "image_finder"
+        raise agents.AgentError("no agents in this test")
 
     monkeypatch.setattr(agents, "available", lambda: True)
     monkeypatch.setattr(agents.Agent, "json", fake_json)
-    monkeypatch.setattr(indexer, "download_image", lambda url: _png(20, 20) if "tiny" in url else _png(400, 300))
     cid = client.post("/api/components", headers=auth_headers,
                       json={"part_number": "RC0603FR-0710KL", "description": "RES 10K 1% 0603"}).json()["id"]
     jobs.run_pending_now()
     c = client.get(f"/api/components/{cid}", headers=auth_headers).json()
-    assert calls and "RC0603FR-0710KL" in calls[0]
-    assert c["has_image"]  # the too small first picture was skipped
-    img = client.get(f"/api/components/{cid}/image", headers=auth_headers)
-    assert img.status_code == 200 and max(Image.open(io.BytesIO(img.content)).size) <= 200
+    assert "has_image" not in c and c["icon"]
+    assert client.get(f"/api/components/{cid}/image", headers=auth_headers).status_code in (404, 405)
+    assert not hasattr(indexer, "fetch_image")
 
 
 def test_decoded_codes_have_positions():
