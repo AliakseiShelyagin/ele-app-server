@@ -1,4 +1,4 @@
-"""Entry point used by systemd: python -m app"""
+"""Entry point used by systemd: python -m src"""
 import anyio.to_thread
 import uvicorn
 
@@ -7,7 +7,7 @@ from .settings import settings
 
 def main() -> None:
     config = uvicorn.Config(
-        "app.main:app",
+        "src.main:app",
         host=settings.get("server.host", "127.0.0.1"),
         port=settings.get("server.port", 8420),
         limit_concurrency=settings.get("server.max_clients", 20) * 4,

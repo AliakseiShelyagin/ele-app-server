@@ -5,9 +5,9 @@ import hashlib
 
 from conftest import EXAMPLES, SU_HASH, SU_PASSWORD
 
-from app import jobs
-from app.agents import Agent, AgentUnavailable, parse_json
-from app.auth import compute_mac, store
+from src import jobs
+from src.agents import Agent, AgentUnavailable, parse_json
+from src.auth import compute_mac, store
 
 BOMS = EXAMPLES / "BOMs examples"
 
@@ -223,7 +223,7 @@ def test_manual_component_and_icons(client, auth_headers):
 
 
 def test_agent_prompts_come_from_config():
-    from app.components.indexer import _prompt
+    from src.components.indexer import _prompt
 
     text = _prompt("component_summarizer", keys="resistance, package")
     assert "resistance, package" in text and "$keys" not in text

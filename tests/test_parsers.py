@@ -2,10 +2,10 @@ from pathlib import Path
 
 from conftest import EXAMPLES
 
-from app.components import extract
-from app.documents.parsers.bom_parser import grid_to_rows, parse_bom
-from app.documents.parsers.purchase_parser import _rows_from_tables, parse_purchase
-from app.scanner.decode import decode_image, parse_ecia, useful
+from src.components import extract
+from src.documents.parsers.bom_parser import grid_to_rows, parse_bom
+from src.documents.parsers.purchase_parser import _rows_from_tables, parse_purchase
+from src.scanner.decode import decode_image, parse_ecia, useful
 
 BOMS = EXAMPLES / "BOMs examples"
 

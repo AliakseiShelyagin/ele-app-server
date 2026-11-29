@@ -4,8 +4,8 @@ import time
 
 from test_api import BOMS
 
-from app import jobs
-from app.components import live, parametric
+from src import jobs
+from src.components import live, parametric
 
 
 def _add(client, headers, pn, desc):

@@ -8,7 +8,7 @@ Type=simple
 User=ele
 Group=ele
 WorkingDirectory=/opt/ele-app/server
-ExecStart=/opt/ele-app/server/.venv/bin/python -m app
+ExecStart=/opt/ele-app/server/.venv/bin/python -m src
 Restart=always
 RestartSec=3
 # secrets come from /opt/ele-app/.env (read by the app itself); nothing secret here

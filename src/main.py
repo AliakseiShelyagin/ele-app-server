@@ -1,4 +1,4 @@
-"""FastAPI application. Run: python -m app  (or uvicorn app.main:app)."""
+"""FastAPI application. Run: python -m src  (or uvicorn src.main:app)."""
 from __future__ import annotations
 
 import logging

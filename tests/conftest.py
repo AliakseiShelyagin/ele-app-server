@@ -41,7 +41,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 @pytest.fixture(scope="session")
 def client():
-    from app.main import app
+    from src.main import app
 
     with TestClient(app) as c:
         yield c
@@ -49,7 +49,7 @@ def client():
 
 @pytest.fixture(scope="session")
 def auth_headers(client):
-    from app.auth import compute_mac
+    from src.auth import compute_mac
 
     nonce = client.get("/api/auth/challenge").json()["nonce"]
     mac = compute_mac("test-client-key", nonce, "pytest")
