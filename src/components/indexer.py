@@ -134,6 +134,24 @@ def run_agents(ev: extract.Evidence, det_types: list[str], det_params: dict) -> 
         return None
 
 
+def find_image_urls(part_number: str, manufacturer: str, types: list[str]) -> list[str]:
+    """Photo search (plan 9): the "image_finder" agent searches the web for product photos of
+    this exact part. Returns candidate URLs; each is checked by downloading it."""
+    cfg = settings.get("indexer.image_search", {})
+    if not (cfg.get("enabled") and agents.available()):
+        return []
+    query = {"part_number": part_number, "manufacturer": manufacturer, "types": types}
+    try:
+        out = agents.Agent("image_finder").json(_prompt("image_finder"), json.dumps(query, ensure_ascii=False))
+    except (agents.AgentError, agents.AgentUnavailable) as exc:
+        log.info("image search for %s failed: %s", part_number, exc)
+        return []
+    urls = out.get("image_urls") if isinstance(out, dict) else out
+    if not isinstance(urls, list):
+        return []
+    return [u for u in (clean(x) for x in urls) if u.startswith(("http://", "https://"))][: cfg.get("max_candidates", 4)]
+
+
 def icon_for(types: list[str]) -> str:
     """Type icon stored with the component, so every part has an icon without any web search."""
     icons = settings.get("indexer.type_icons", {})
@@ -149,6 +167,8 @@ def _save_image(component_id: int, data: bytes) -> str:
 
     max_px = settings.get("indexer.image_max_px", 200)
     img = Image.open(io.BytesIO(data))
+    if min(img.size) < settings.get("indexer.image_search.min_side_px", 60):
+        raise ValueError(f"image too small {img.size}")
     img = img.convert("RGBA") if img.mode in ("P", "LA", "RGBA") else img.convert("RGB")
     if max(img.size) > max_px:
         img.thumbnail((max_px, max_px))
@@ -159,7 +179,7 @@ def _save_image(component_id: int, data: bytes) -> str:
     return name
 
 
-def analyse(part_number: str, ev: extract.Evidence, datasheet: str = "") -> dict:
+def analyse(part_number: str, ev: extract.Evidence, datasheet: str = "", find_image: bool = True) -> dict:
     """Steps 1-2 for one part: sources, keyword extraction, agents. Pure: stores nothing.
 
     Used by the indexer and by the scanner's live lookup (previews that are not in the index yet)."""
@@ -193,13 +213,16 @@ def analyse(part_number: str, ev: extract.Evidence, datasheet: str = "") -> dict
         summary = extract.summary_line(types, params)
         description = next((d for d in ev.descriptions if d), "")
     params = extract.fill_unknown(params, types)
+    image_urls = [image_url] if image_url else []
+    if not image_urls and types and find_image:  # no distributor photo: search the web (identified parts only)
+        image_urls = find_image_urls(part_number, manufacturer, types)
     known = sum(1 for v in params.values() if v != extract.UNKNOWN)
     # indexed: confirmed by an online source or the agent; partial: offline keyword data only;
     # no_data: nothing known yet (stays "Unknown"); "failed" is reserved for errors.
     status = "indexed" if types and (results or ai) and known else ("partial" if types or known else "no_data")
     return {
         "manufacturer": manufacturer, "part_types": types, "summary": summary, "description": description,
-        "params": params, "datasheet_url": datasheet or "", "image_url": image_url, "icon": icon_for(types),
+        "params": params, "datasheet_url": datasheet or "", "image_urls": image_urls, "icon": icon_for(types),
         "status": status, "sources": [r.source for r in results] + (["agent"] if ai else []),
         "errors": errors, "supplier_parts": [(r.supplier_part, r.source) for r in results if r.supplier_part],
     }
@@ -207,13 +230,17 @@ def analyse(part_number: str, ev: extract.Evidence, datasheet: str = "") -> dict
 
 def store_analysis(component_id: int, a: dict, extra_sources: list[str], image_file: str = "") -> None:
     """Step 3: write an analysis into the component row (image <= 200 px, supplier aliases)."""
-    if a.get("image_url") and not image_file:
-        raw = download_image(a["image_url"])
-        if raw:
-            try:
-                image_file = _save_image(component_id, raw)
-            except Exception as exc:
-                log.info("bad image for component %s: %s", component_id, exc)
+    for url in [] if image_file else a.get("image_urls", []):  # first URL that is a real image wins
+        raw = download_image(url)
+        if not raw:
+            continue
+        try:
+            image_file = _save_image(component_id, raw)
+            break
+        except ValueError as exc:  # too small, not a picture of a part
+            log.info("image %s for component %s rejected: %s", url, component_id, exc)
+        except Exception as exc:
+            log.info("bad image %s for component %s: %s", url, component_id, exc)
     with db.transaction() as con:
         con.execute(
             "UPDATE components SET manufacturer=?, part_types=?, summary=?, description=?, params=?, datasheet_url=?,"
@@ -223,6 +250,29 @@ def store_analysis(component_id: int, a: dict, extra_sources: list[str], image_f
              "; ".join(a["errors"])[:1000], db.now(), component_id))
         for supplier_part, source in a["supplier_parts"]:
             add_alias(con, component_id, supplier_part, "supplier", source)
+
+
+def fetch_image(component_id: int) -> bool:
+    """Photo search for a stored component without a photo (e.g. added from a scanner preview)."""
+    with db.connection() as con:
+        r = con.execute("SELECT part_number, manufacturer, part_types, image_file FROM components WHERE id=?",
+                        (component_id,)).fetchone()
+    if not r or r["image_file"]:
+        return bool(r and r["image_file"])
+    types = db.loads(r["part_types"], [])
+    urls = find_image_urls(r["part_number"], r["manufacturer"], types) if types else []
+    for url in urls:
+        raw = download_image(url)
+        try:
+            name = _save_image(component_id, raw) if raw else ""
+        except Exception as exc:
+            log.info("image %s for component %s rejected: %s", url, component_id, exc)
+            continue
+        if name:
+            with db.connection() as con:
+                con.execute("UPDATE components SET image_file=? WHERE id=?", (name, component_id))
+            return True
+    return False
 
 
 def index_component(component_id: int) -> str:

@@ -93,6 +93,13 @@ CREATE TABLE IF NOT EXISTS component_aliases (
 );
 CREATE INDEX IF NOT EXISTS ix_alias_norm ON component_aliases(alias_norm);
 
+-- tags assigned to a component by hand (component index); document tags stay on documents
+CREATE TABLE IF NOT EXISTS component_tags (
+    component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+    tag_id       INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (component_id, tag_id)
+);
+
 CREATE TABLE IF NOT EXISTS jobs (
     id          INTEGER PRIMARY KEY,
     kind        TEXT NOT NULL,

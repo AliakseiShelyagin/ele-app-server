@@ -60,7 +60,8 @@ class TagRename(BaseModel):
 
 @router.get("")
 def list_tags(kind: str | None = None, q: str = "", _: Session = Depends(require_session)) -> list[dict]:
-    sql = ("SELECT t.id, t.kind, t.name, COUNT(dt.document_id) AS usage FROM tags t "
+    sql = ("SELECT t.id, t.kind, t.name, COUNT(dt.document_id) + "
+           "(SELECT COUNT(*) FROM component_tags ct WHERE ct.tag_id = t.id) AS usage FROM tags t "
            "LEFT JOIN document_tags dt ON dt.tag_id = t.id WHERE 1=1")
     args: list = []
     if kind:

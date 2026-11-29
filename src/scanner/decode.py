@@ -38,7 +38,8 @@ def _cfg(key: str):
     return settings.get(f"scanner.{key}")
 
 
-def _crop_horizontal_rect(img: np.ndarray, box: np.ndarray) -> np.ndarray:
+def _crop_horizontal_rect(img: np.ndarray, box: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Deskewed crop of a rotated rectangle and the matrix mapping crop pixels back to img pixels."""
     pts = np.asarray(box, np.float32).reshape(4, 2)
     pts = pts[np.argsort(pts[:, 0])]
     left = pts[:2][np.argsort(pts[:2, 1])]
@@ -47,7 +48,8 @@ def _crop_horizontal_rect(img: np.ndarray, box: np.ndarray) -> np.ndarray:
     w = max(1, round((np.linalg.norm(src[1] - src[0]) + np.linalg.norm(src[2] - src[3])) / 2))
     h = max(1, round((np.linalg.norm(src[3] - src[0]) + np.linalg.norm(src[2] - src[1])) / 2))
     dst = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
-    return cv2.warpPerspective(img, cv2.getPerspectiveTransform(src, dst), (w, h))
+    m = cv2.getPerspectiveTransform(src, dst)
+    return cv2.warpPerspective(img, m, (w, h)), np.linalg.inv(m)
 
 
 def prepare(image: np.ndarray, crop_portrait: bool) -> np.ndarray:
@@ -72,7 +74,7 @@ def prepare(image: np.ndarray, crop_portrait: bool) -> np.ndarray:
     return image
 
 
-def _regions(gray: np.ndarray, contrast: np.ndarray) -> list[np.ndarray]:
+def _regions(gray: np.ndarray, contrast: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
     h, w = gray.shape
     side = max(h, w)
     k = max(3, int(round(side * _cfg("blur_kernel_frac"))))
@@ -97,24 +99,45 @@ def _regions(gray: np.ndarray, contrast: np.ndarray) -> list[np.ndarray]:
     return crops
 
 
+def _points(b) -> np.ndarray:
+    p = b.position
+    return np.float32([[q.x, q.y] for q in (p.top_left, p.top_right, p.bottom_right, p.bottom_left)])
+
+
+def _to_frame(pts: np.ndarray, back: np.ndarray) -> np.ndarray:
+    """Apply a 3x3 matrix (crop -> frame) to Nx2 points."""
+    return cv2.perspectiveTransform(pts.reshape(-1, 1, 2), back).reshape(-1, 2)
+
+
 def read_codes(gray: np.ndarray) -> list[dict]:
+    """Decoded codes with their corner points, normalised to the frame (0..1, x right, y down),
+    so the app can highlight them on the camera preview."""
+    h, w = gray.shape
     contrast = cv2.convertScaleAbs(gray, alpha=_cfg("contrast_alpha"), beta=_cfg("contrast_beta"))
     found: dict[str, dict] = {}
 
-    def add(results) -> None:
+    def add(results, back: np.ndarray, rotated: bool) -> None:
         for b in results:
             text = b.text
-            if text and text not in found:
-                found[text] = {"text": text, "format": str(b.format).split(".")[-1]}
+            if not text or text in found:
+                continue
+            pts = _to_frame(_points(b), back)
+            if rotated:  # frame rotated 90 deg clockwise: (x', y') -> (y', h - 1 - x')
+                pts = np.stack([pts[:, 1], h - 1 - pts[:, 0]], axis=1)
+            norm = [[round(float(x) / w, 4), round(float(y) / h, 4)] for x, y in pts]
+            found[text] = {"text": text, "format": str(b.format).split(".")[-1], "points": norm}
 
-    add(zxingcpp.read_barcodes(contrast))
-    for g, c in ((gray, contrast), (cv2.rotate(gray, cv2.ROTATE_90_CLOCKWISE), cv2.rotate(contrast, cv2.ROTATE_90_CLOCKWISE))):
-        for crop in _regions(g, c):
+    add(zxingcpp.read_barcodes(contrast), np.eye(3), False)
+    up = _cfg("crop_upscale")
+    for rotated, (g, c) in enumerate(((gray, contrast),
+                                      (cv2.rotate(gray, cv2.ROTATE_90_CLOCKWISE), cv2.rotate(contrast, cv2.ROTATE_90_CLOCKWISE)))):
+        for crop, back in _regions(g, c):
             res = zxingcpp.read_barcodes(crop)
-            if not res and _cfg("crop_upscale") > 1:  # thin / skewed codes decode after upscaling
-                res = zxingcpp.read_barcodes(cv2.resize(crop, None, fx=_cfg("crop_upscale"), fy=_cfg("crop_upscale"),
-                                                        interpolation=cv2.INTER_CUBIC))
-            add(res)
+            scale = np.eye(3)
+            if not res and up > 1:  # thin / skewed codes decode after upscaling
+                res = zxingcpp.read_barcodes(cv2.resize(crop, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC))
+                scale = np.diag([1 / up, 1 / up, 1.0])
+            add(res, back @ scale, bool(rotated))
     return list(found.values())
 
 

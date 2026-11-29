@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import db, jobs
+from ..tags import ensure_tags
 from ..auth import Session, require_session
 from ..settings import settings
 from . import live
@@ -76,6 +77,9 @@ def full(con: sqlite3.Connection, component_id: int) -> dict | None:
         aliases=[dict(a) for a in con.execute(
             "SELECT alias, kind, supplier FROM component_aliases WHERE component_id=? ORDER BY kind, alias", (component_id,))],
         usage=usage(con, component_id),
+        tags=[dict(t) for t in con.execute(
+            "SELECT t.id, t.kind, t.name FROM component_tags ct JOIN tags t ON t.id = ct.tag_id "
+            "WHERE ct.component_id=? ORDER BY t.kind, t.name COLLATE NOCASE", (component_id,))],
     )
     return out
 
@@ -87,8 +91,10 @@ def list_components(q: str = "", type: str = "", offset: int = 0, limit: int = 5
     sql, args = "SELECT * FROM components c WHERE 1=1", []
     if q:
         sql += (" AND (c.part_number LIKE ? OR c.summary LIKE ? OR c.manufacturer LIKE ? OR EXISTS "
-                "(SELECT 1 FROM component_aliases a WHERE a.component_id=c.id AND a.alias LIKE ?))")
-        args += [f"%{q}%"] * 4
+                "(SELECT 1 FROM component_aliases a WHERE a.component_id=c.id AND a.alias LIKE ?) OR EXISTS "
+                "(SELECT 1 FROM component_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.component_id=c.id "
+                "AND t.name LIKE ?))")
+        args += [f"%{q}%"] * 5
     if type:
         sql += " AND c.part_types LIKE ?"
         args.append(f'%"{type}"%')
@@ -164,6 +170,30 @@ def get_component(component_id: int, _: Session = Depends(require_session)) -> d
         c = full(con, component_id)
     if not c:
         raise HTTPException(404, "component not found")
+    return c
+
+
+class ComponentTagsIn(BaseModel):
+    tags: dict[str, list[str]]  # kind -> names; kinds from config components.tag_kinds
+
+
+@router.put("/{component_id}/tags")
+def set_tags(component_id: int, body: ComponentTagsIn, _: Session = Depends(require_session)) -> dict:
+    """Replace the tags assigned to a component by hand (per kind given in the body)."""
+    kinds = settings.get("components.tag_kinds", ["project", "pcb"])
+    bad = [k for k in body.tags if k not in kinds]
+    if bad:
+        raise HTTPException(400, f"tag kinds must be among {kinds}")
+    with db.transaction() as con:
+        if not con.execute("SELECT 1 FROM components WHERE id=?", (component_id,)).fetchone():
+            raise HTTPException(404, "component not found")
+        for kind, names in body.tags.items():
+            con.execute("DELETE FROM component_tags WHERE component_id=? AND tag_id IN "
+                        "(SELECT id FROM tags WHERE kind=?)", (component_id, kind))
+            ids = ensure_tags(con, kind, names)
+            con.executemany("INSERT OR IGNORE INTO component_tags(component_id, tag_id) VALUES (?,?)",
+                            [(component_id, i) for i in ids])
+        c = full(con, component_id)
     return c
 
 

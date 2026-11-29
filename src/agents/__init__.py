@@ -53,6 +53,8 @@ class Agent:
         }
         if json_mode:
             body["response_format"] = {"type": "json_object"}
+        # profile-specific request options, e.g. OpenRouter's web search plugin
+        body.update(self.profile.get("extra", {}))
         headers = {
             "Authorization": f"Bearer {settings.secret('OPENROUTER_TOKEN')}",
             "Content-Type": "application/json",
