@@ -20,7 +20,7 @@
     "files_dir": "data/files",
     "images_dir": "data/images",
     "logs_dir": "data/logs",
-    "env_file": "../.env"
+    "env_file": ".env"
   },
   "auth": {
     "client_id_max_len": 64,

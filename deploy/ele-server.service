@@ -11,7 +11,7 @@ WorkingDirectory=/opt/ele-app/server
 ExecStart=/opt/ele-app/server/.venv/bin/python -m src
 Restart=always
 RestartSec=3
-# secrets come from /opt/ele-app/.env (read by the app itself); nothing secret here
+# secrets come from /opt/ele-app/server/.env (read by the server itself); nothing secret here
 NoNewPrivileges=true
 ProtectSystem=full
 PrivateTmp=true

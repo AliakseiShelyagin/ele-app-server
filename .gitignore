@@ -1,4 +1,4 @@
-# secrets (see ../env.example)
+# secrets: .env (template env.example is committed)
 .env
 .env.*
 

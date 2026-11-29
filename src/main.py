@@ -23,9 +23,9 @@ async def lifespan(_: FastAPI):
         settings.path(key).mkdir(parents=True, exist_ok=True)
     db.init_db()
     if not settings.secret("ELE_CLIENT_KEY"):
-        log.warning("ELE_CLIENT_KEY is not set (.env) - clients cannot connect")
+        log.warning("ELE_CLIENT_KEY is not set (server/.env) - clients cannot connect")
     if not auth.superuser_hash():
-        log.warning("ELE_SUPERUSER_PASSWORD_HASH is not set (.env) - super user mode is disabled")
+        log.warning("ELE_SUPERUSER_PASSWORD_HASH is not set (server/.env) - super user mode is disabled")
     if settings.get("indexer.enabled", True):
         jobs.start_worker()
     log.info("server %s started, tools: %s", VERSION, [t.tool_id for t in tools.enabled_tools()])

@@ -2,7 +2,7 @@
 
 config.json holds every tunable value and is editable at runtime by the super user
 (see app/admin). Secrets never go to config.json; they are read from the process
-environment, falling back to the .env file referenced by paths.env_file.
+environment, falling back to the .env file referenced by paths.env_file (server/.env, template env.example).
 """
 from __future__ import annotations
 
