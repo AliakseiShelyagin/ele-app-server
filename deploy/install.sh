@@ -41,6 +41,20 @@ sed -i 's#"env_file": "../.env"#"env_file": ".env"#' "$DEST/config.json"
 chmod +x "$DEST/deploy/"*.sh
 chown -R ele:ele "$DEST"
 
+# The service user must be able to pass through every parent folder: with a strict root umask
+# (027/077) mkdir -p creates e.g. /opt/ele-app without "x" for others and the service cannot start.
+# Only the traverse bit is added (o+x: enter, not list), and only where it is missing.
+as_ele() { if command -v runuser >/dev/null 2>&1; then runuser -u ele -- "$@"; else sudo -u ele "$@"; fi; }
+d="$(dirname "$DEST")"
+while [ "$d" != "/" ]; do
+  if ! as_ele test -x "$d"; then
+    chmod o+x "$d"; echo ">> $d: added o+x so the ele user can reach $DEST"
+  fi
+  d="$(dirname "$d")"
+done
+as_ele test -r "$DEST/src/main.py" -a -x "$DEST/.venv/bin/python" \
+  || { echo "error: the ele user cannot read $DEST (check the permissions of $DEST and its parents)" >&2; exit 1; }
+
 # the unit files are templates: @SERVER_DIR@ becomes the install folder
 for unit in ele-server ele-exposure; do
   sed "s#@SERVER_DIR@#$DEST#g" "$DEST/deploy/$unit.service" > "$UNIT_DIR/$unit.service"
