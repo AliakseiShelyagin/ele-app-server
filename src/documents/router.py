@@ -27,12 +27,13 @@ def _type(type_id: str) -> DocumentType:
 
 
 def _parse_tags(raw: str) -> dict[str, list[str]]:
+    """JSON {key: [names]}: the tags of an upload, the values of the browse filters."""
     try:
         value = json.loads(raw or "{}")
     except ValueError:
-        raise HTTPException(400, "tags must be JSON: {kind: [names]}")
+        raise HTTPException(400, "expected JSON: {key: [names]}")
     if not isinstance(value, dict) or not all(isinstance(v, list) for v in value.values()):
-        raise HTTPException(400, "tags must be JSON: {kind: [names]}")
+        raise HTTPException(400, "expected JSON: {key: [names]}")
     return {k: [str(x) for x in v if str(x).strip()] for k, v in value.items()}
 
 
@@ -42,11 +43,21 @@ def types(_: Session = Depends(require_session)) -> list[dict]:
 
 
 @router.get("/{type_id}")
-def browse(type_id: str, q: str = "", project: str = "", pcb: str = "", sort: str = "date", order: str = "desc",
-           _: Session = Depends(require_session)) -> list[dict]:
+def browse(type_id: str, q: str = "", project: str = "", pcb: str = "", values: str = "", sort: str = "",
+           order: str = "desc", _: Session = Depends(require_session)) -> list[dict]:
+    """[values]: JSON {filter key: [values]} for the type's value filters (creator, supplier...);
+    without [sort] the type's default sort."""
     def ids(s: str) -> list[int]:
         return [int(x) for x in s.split(",") if x.strip().isdigit()]
-    return service.list_documents(_type(type_id), q=q, project=ids(project), pcb=ids(pcb), sort=sort, order=order)
+    doc_type = _type(type_id)
+    return service.list_documents(doc_type, q=q, project=ids(project), pcb=ids(pcb), values=_parse_tags(values),
+                                  sort=sort or doc_type.default_sort, order=order)
+
+
+@router.get("/{type_id}/filter-values")
+def filter_values(type_id: str, _: Session = Depends(require_session)) -> dict:
+    """Options of the type's value filters: {key: [{value, count}]}."""
+    return service.filter_values(_type(type_id))
 
 
 @router.post("/{type_id}")

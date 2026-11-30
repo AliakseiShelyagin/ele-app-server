@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import sqlite3
+from collections import Counter
 from pathlib import Path
 
 from .. import db, jobs
@@ -25,25 +26,45 @@ SORTS = {
 # sorted in Python: the value is a date written as on the document (see parse_date)
 META_DATE_SORTS = {"document_date": "document_date"}
 
+# month names as written on invoices: English and Polish (the first three letters; "paz" also without the accent)
 _MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
                                            "nov", "dec"))}
+_MONTHS.update({m: i + 1 for i, m in enumerate(("sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź",
+                                                "lis", "gru"))}, paz=10)
+_W = r"[^\W\d_]"  # a letter (any alphabet)
+_DATE_PATTERNS = (  # (regex, meaning of the groups); tried in order, the first valid date wins
+    (re.compile(r"(?<!\d)(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?!\d)"), "ymd"),
+    (re.compile(r"(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?!\d)"), "dmy"),
+    (re.compile(rf"(?<!\d)(\d{{1,2}})\.?[- ]({_W}{{3}}){_W}*\.?,?[- ](\d{{4}}|\d{{2}})(?!\d)"), "dMy"),
+    (re.compile(rf"(?<!{_W})({_W}{{3}}){_W}*\.? (\d{{1,2}})(?:st|nd|rd|th)?,? (\d{{4}})(?!\d)"), "Mdy"),
+)
 
 
 def parse_date(text: str) -> dt.date | None:
-    """A date as found on invoices: 2026-11-17, 17.11.2026 / 17-11-26 / 17/11/2026, 27-MAR-26, 27 March 2026."""
+    """The first date in a text as found on invoices: 2026-11-17, 17.11.2026 / 17-11-26 / 17/11/2026,
+    27-MAR-26, 27 March 2026, 17 listopada 2026, Nov 17, 2026; extra text ("r.", a time) is ignored."""
     s = (text or "").strip()
-    try:
-        if m := re.fullmatch(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})", s):
-            y, mo, d = map(int, m.groups())
-        elif m := re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})", s):
-            d, mo, y = map(int, m.groups())
-        elif m := re.fullmatch(r"(\d{1,2})[- ]([A-Za-z]{3})[A-Za-z]*\.?[- ](\d{2}|\d{4})", s):
-            d, mo, y = int(m[1]), _MONTHS.get(m[2].lower(), 0), int(m[3])
-        else:
-            return None
-        return dt.date(y + 2000 if y < 100 else y, mo, d)
-    except ValueError:
-        return None
+    for rx, order in _DATE_PATTERNS:
+        for m in rx.finditer(s):
+            parts = dict(zip(order, m.groups()))
+            try:
+                month = _MONTHS.get(parts["M"].lower(), 0) if "M" in parts else int(parts["m"])
+                y = int(parts["y"])
+                return dt.date(y + 2000 if y < 100 else y, month, int(parts["d"]))
+            except ValueError:
+                continue
+    return None
+
+
+def _norm(value: object) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+# browse filters by a plain value (DocumentType.value_filters): how to read the value of a document row
+VALUE_FILTERS = {
+    "creator": lambda r: r["creator"],
+    "supplier": lambda r: db.loads(r["meta"], {}).get("sender", ""),
+}
 
 
 def get_type(type_id: str) -> DocumentType:
@@ -164,17 +185,27 @@ def _set_tags(con: sqlite3.Connection, doc_id: int, doc_type: DocumentType,
 
 
 def _doc_summary(r: sqlite3.Row, tags: list[dict]) -> dict:
+    meta = db.loads(r["meta"], {})
     return {
         "id": r["id"], "doc_type": r["doc_type"], "family_id": r["family_id"], "name": r["name"],
         "version": r["version"], "description": r["description"], "creator": r["creator"],
         "original_filename": r["original_filename"], "uploaded_at": r["uploaded_at"],
-        "meta": db.loads(r["meta"], {}), "tags": tags,
+        "meta": meta, "tags": tags,
+        # the *_date meta fields as read for sorting, YYYY-MM-DD (only the readable ones): the app shows
+        # these, so dates written in different ways on the documents line up and the sort order is visible
+        "dates": {k: d.isoformat() for k, v in meta.items() if k.endswith("_date") and (d := parse_date(str(v)))},
     }
 
 
+def _value_filters(doc_type: DocumentType) -> dict:
+    return {f.key: VALUE_FILTERS[f.key] for f in doc_type.value_filters if f.key in VALUE_FILTERS}
+
+
 def list_documents(doc_type: DocumentType, *, q: str = "", project: list[int] | None = None,
-                   pcb: list[int] | None = None, sort: str = "date", order: str = "desc") -> list[dict]:
-    """Browse: one entry per family = its latest version, plus the list of all versions."""
+                   pcb: list[int] | None = None, values: dict[str, list[str]] | None = None,
+                   sort: str = "date", order: str = "desc") -> list[dict]:
+    """Browse: one entry per family = its latest version, plus the list of all versions.
+    [values]: value filter key -> accepted values (case and spacing are ignored)."""
     sql = f"""
         SELECT d.*,
           (SELECT t.name FROM document_tags dt JOIN tags t ON t.id=dt.tag_id
@@ -199,6 +230,11 @@ def list_documents(doc_type: DocumentType, *, q: str = "", project: list[int] | 
     sql += f" ORDER BY {SORTS.get(sort, SORTS['date'])} {'ASC' if order == 'asc' else 'DESC'}, d.id DESC"
     with db.connection() as con:
         rows = con.execute(sql, args).fetchall()
+        readers = _value_filters(doc_type)
+        for key, wanted in (values or {}).items():
+            accepted = {_norm(v) for v in wanted} - {""}
+            if key in readers and accepted:
+                rows = [r for r in rows if _norm(readers[key](r)) in accepted]
         if sort in META_DATE_SORTS:  # documents without a readable date go last in both orders
             key = META_DATE_SORTS[sort]
             dated = [(parse_date(db.loads(r["meta"], {}).get(key, "")), r) for r in rows]
@@ -217,6 +253,26 @@ def list_documents(doc_type: DocumentType, *, q: str = "", project: list[int] | 
         d = _doc_summary(r, tags[r["id"]])
         d["versions"] = versions.get(r["family_id"], [])
         out.append(d)
+    return out
+
+
+def filter_values(doc_type: DocumentType) -> dict[str, list[dict]]:
+    """Every value of each value filter over the latest versions: [{value, count}] by name. Spellings
+    that differ only in case or spacing count as one value, shown in the most common spelling."""
+    readers = _value_filters(doc_type)
+    with db.connection() as con:
+        rows = con.execute("SELECT d.* FROM documents d WHERE d.doc_type=? AND d.id = "
+                           "(SELECT MAX(id) FROM documents x WHERE x.family_id = d.family_id)",
+                           (doc_type.type_id,)).fetchall()
+    out = {}
+    for key, read in readers.items():
+        groups: dict[str, Counter] = {}
+        for r in rows:
+            raw = " ".join(str(read(r) or "").split())
+            if raw:
+                groups.setdefault(raw.casefold(), Counter())[raw] += 1
+        out[key] = sorted(({"value": c.most_common(1)[0][0], "count": c.total()} for c in groups.values()),
+                          key=lambda v: v["value"].casefold())
     return out
 
 

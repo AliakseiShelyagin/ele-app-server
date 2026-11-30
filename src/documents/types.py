@@ -34,6 +34,10 @@ class DocumentType:
     versioned: bool = False                  # versions grouped into families by name
     meta_fields: tuple[MetaField, ...] = ()  # editable header fields shown in the viewer
     has_creator: bool = False
+    # browse filters by a plain value (besides the project / PCB tags), e.g. the creator or the supplier;
+    # the keys are columns known to service.VALUE_FILTERS
+    value_filters: tuple[MetaField, ...] = ()
+    default_sort: str = "date"               # see service.SORTS / META_DATE_SORTS
     columns: tuple[str, ...] = field(default=(
         "part_number", "manufacturer_part", "reference_designators", "supplier",
         "supplier_part", "price", "description", "quantity",
@@ -54,6 +58,8 @@ class DocumentType:
             "versioned": self.versioned,
             "has_creator": self.has_creator,
             "meta_fields": [{"key": m.key, "label": m.label} for m in self.meta_fields],
+            "value_filters": [{"key": m.key, "label": m.label} for m in self.value_filters],
+            "default_sort": self.default_sort,
             "columns": list(self.columns),
         }
 
@@ -83,6 +89,8 @@ register(DocumentType(
     extensions_key="purchase_extensions",
     tag_kinds=("project", "pcb", "purchase"),
     has_creator=True,
+    value_filters=(MetaField("creator", "Person"), MetaField("supplier", "Supplier")),
+    default_sort="document_date",
     meta_fields=(
         MetaField("invoice_number", "Invoice / document no."),
         MetaField("order_number", "Order no."),
