@@ -1,6 +1,7 @@
 """Generic storage / query logic shared by every document type."""
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import re
 import secrets
@@ -21,6 +22,28 @@ SORTS = {
     "project": "project_name COLLATE NOCASE",
     "pcb": "pcb_name COLLATE NOCASE",
 }
+# sorted in Python: the value is a date written as on the document (see parse_date)
+META_DATE_SORTS = {"document_date": "document_date"}
+
+_MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                                           "nov", "dec"))}
+
+
+def parse_date(text: str) -> dt.date | None:
+    """A date as found on invoices: 2026-11-17, 17.11.2026 / 17-11-26 / 17/11/2026, 27-MAR-26, 27 March 2026."""
+    s = (text or "").strip()
+    try:
+        if m := re.fullmatch(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})", s):
+            y, mo, d = map(int, m.groups())
+        elif m := re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})", s):
+            d, mo, y = map(int, m.groups())
+        elif m := re.fullmatch(r"(\d{1,2})[- ]([A-Za-z]{3})[A-Za-z]*\.?[- ](\d{2}|\d{4})", s):
+            d, mo, y = int(m[1]), _MONTHS.get(m[2].lower(), 0), int(m[3])
+        else:
+            return None
+        return dt.date(y + 2000 if y < 100 else y, mo, d)
+    except ValueError:
+        return None
 
 
 def get_type(type_id: str) -> DocumentType:
@@ -176,6 +199,11 @@ def list_documents(doc_type: DocumentType, *, q: str = "", project: list[int] | 
     sql += f" ORDER BY {SORTS.get(sort, SORTS['date'])} {'ASC' if order == 'asc' else 'DESC'}, d.id DESC"
     with db.connection() as con:
         rows = con.execute(sql, args).fetchall()
+        if sort in META_DATE_SORTS:  # documents without a readable date go last in both orders
+            key = META_DATE_SORTS[sort]
+            dated = [(parse_date(db.loads(r["meta"], {}).get(key, "")), r) for r in rows]
+            known = sorted((x for x in dated if x[0]), key=lambda x: x[0], reverse=order != "asc")
+            rows = [r for _, r in known] + [r for d, r in dated if not d]
         tags = tags_for_documents(con, [r["id"] for r in rows])
         families = [r["family_id"] for r in rows]
         versions: dict[int, list[dict]] = {f: [] for f in families}

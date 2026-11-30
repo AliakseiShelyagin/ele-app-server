@@ -81,7 +81,7 @@ register(DocumentType(
     title="Purchase lists",
     parse=parse_purchase,
     extensions_key="purchase_extensions",
-    tag_kinds=("pcb", "purchase"),
+    tag_kinds=("project", "pcb", "purchase"),
     has_creator=True,
     meta_fields=(
         MetaField("invoice_number", "Invoice / document no."),
